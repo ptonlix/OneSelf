@@ -76,7 +76,12 @@ import {
 } from "./postgres-state.ts";
 import { hashesEqual, randomId, randomToken, sha256Bytes, sha256Hex } from "./ids.ts";
 import { createMarkdownParser } from "./markdown-port.ts";
-import { agentSkillsIndex as agentSkillsIndexDocument, loadServedSkill } from "./skill-pack.ts";
+import {
+  agentSkillsIndex as agentSkillsIndexDocument,
+  loadServedSkill,
+  mcpSkillRecord,
+  type McpSkillRecord,
+} from "./skill-pack.ts";
 import { hashPassword, verifyPassword } from "./password.ts";
 import { buildAdminGraph, type AdminGraph } from "./admin-graph.ts";
 import { deletedSourcePage } from "./deleted-sources.ts";
@@ -187,6 +192,7 @@ export class Runtime {
   #skillArchive: Uint8Array;
   #skillDescription: string;
   #skillDigest: string;
+  #mcpSkill: McpSkillRecord;
   #publicPageRoot: string;
   #log: (line: string) => void;
   #postgres: PostgresHandle | null;
@@ -234,6 +240,7 @@ export class Runtime {
     this.#skillArchive = served.archive;
     this.#skillDescription = served.description;
     this.#skillDigest = served.digest;
+    this.#mcpSkill = mcpSkillRecord(served);
   }
 
   async bootstrap(
@@ -1330,6 +1337,10 @@ export class Runtime {
 
   agentSkillsIndex(): Record<string, unknown> {
     return agentSkillsIndexDocument(this.origin, this.#skillDescription, this.#skillDigest);
+  }
+
+  mcpSkill(): McpSkillRecord {
+    return this.#mcpSkill;
   }
 
   listSites(actor: Actor): Promise<DomainResult<Record<string, unknown>>> {

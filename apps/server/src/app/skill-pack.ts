@@ -13,7 +13,31 @@ export type ServedSkill = {
   readonly archive: Uint8Array;
   readonly digest: string;
   readonly description: string;
+  readonly frontmatter: SkillFrontmatter;
 };
+
+export type SkillFrontmatter = {
+  readonly name: string;
+  readonly description: string;
+  readonly [key: string]: unknown;
+};
+
+export type McpSkillFile = {
+  readonly path: string;
+  readonly uri: string;
+  readonly data: Uint8Array;
+  readonly digest: string;
+  readonly size: number;
+};
+
+export type McpSkillRecord = {
+  readonly uri: string;
+  readonly frontmatter: SkillFrontmatter;
+  readonly resources: readonly { uri: string; digest: string; size: number }[];
+  readonly files: readonly McpSkillFile[];
+};
+
+export const ONESELF_SKILL_URI = "skill://oneself/SKILL.md";
 
 export function loadServedSkill(input: {
   readonly entry: string;
@@ -25,7 +49,9 @@ export function loadServedSkill(input: {
   readonly origin: string;
 }): ServedSkill {
   const description = skillDescription(input.entry);
-  const entry = Buffer.from(injectSkillOrigin(input.entry, input.origin), "utf8");
+  const entryText = injectSkillOrigin(input.entry, input.origin);
+  const entry = Buffer.from(entryText, "utf8");
+  const frontmatter = parseSkillFrontmatter(entryText);
   const archive = gzipSync(
     tar([
       { name: "SKILL.md", data: entry },
@@ -49,7 +75,158 @@ export function loadServedSkill(input: {
     archive,
     digest: `sha256:${createHash("sha256").update(archive).digest("hex")}`,
     description,
+    frontmatter,
   };
+}
+
+export function mcpSkillRecord(served: ServedSkill): McpSkillRecord {
+  const files = skillFiles(served).map((file) => {
+    const digest = `sha256:${createHash("sha256").update(file.data).digest("hex")}`;
+    return {
+      path: file.path,
+      uri: `skill://oneself/${file.path}`,
+      data: file.data,
+      digest,
+      size: file.data.byteLength,
+    };
+  });
+  return {
+    uri: ONESELF_SKILL_URI,
+    frontmatter: served.frontmatter,
+    resources: files.map((file) => ({
+      uri: file.uri,
+      digest: file.digest,
+      size: file.size,
+    })),
+    files,
+  };
+}
+
+function skillFiles(served: ServedSkill): readonly { path: string; data: Uint8Array }[] {
+  return [
+    { path: "SKILL.md", data: served.entry },
+    { path: "references/context.md", data: served.context },
+    { path: "references/public-page.md", data: served.publicPage },
+    { path: "references/philosophy.md", data: served.philosophy },
+    { path: "references/cognition.md", data: served.cognition },
+    { path: "references/self.md", data: served.self },
+  ];
+}
+
+// 一层字段子集，不是 YAML。识别不了的形状直接失败，避免把注释、列表或数字当成字符串。
+export function parseSkillFrontmatter(markdown: string): SkillFrontmatter {
+  if (!markdown.startsWith("---\n")) {
+    throw new Error("skill frontmatter is missing");
+  }
+  const end = markdown.indexOf("\n---\n", 4);
+  if (end < 0) {
+    throw new Error("skill frontmatter is unclosed");
+  }
+  const root: Record<string, unknown> = {};
+  let nested: Record<string, unknown> | null = null;
+  for (const line of markdown.slice(4, end).split("\n")) {
+    if (line.includes("\t") || line.includes("\r")) {
+      throw new Error("skill frontmatter is invalid");
+    }
+    if (line.trim() === "") {
+      continue;
+    }
+    if (line.trimStart().startsWith("#") || /^ *-(\s|$)/.test(line)) {
+      throw new Error("skill frontmatter is invalid");
+    }
+    if (line.startsWith("  ")) {
+      if (nested === null || !/^  \S/.test(line)) {
+        throw new Error("skill frontmatter is invalid");
+      }
+      const field = parseFrontmatterLine(line.slice(2));
+      if (field.value === undefined) {
+        throw new Error("skill frontmatter is invalid");
+      }
+      nested[field.key] = field.value;
+      continue;
+    }
+    if (line.startsWith(" ")) {
+      throw new Error("skill frontmatter is invalid");
+    }
+    const field = parseFrontmatterLine(line);
+    if (field.value === undefined) {
+      nested = {};
+      root[field.key] = nested;
+      continue;
+    }
+    nested = null;
+    root[field.key] = field.value;
+  }
+  const name = root.name;
+  const description = root.description;
+  if (name !== "oneself" || typeof description !== "string" || description.length === 0) {
+    throw new Error("skill frontmatter is invalid");
+  }
+  return root as SkillFrontmatter;
+}
+
+function parseFrontmatterLine(line: string): { key: string; value: string | undefined } {
+  const split = line.indexOf(":");
+  if (split <= 0) {
+    throw new Error("skill frontmatter is invalid");
+  }
+  const key = line.slice(0, split);
+  if (!/^[A-Za-z_][A-Za-z0-9_-]*$/.test(key)) {
+    throw new Error("skill frontmatter is invalid");
+  }
+  const rest = line.slice(split + 1);
+  if (rest.length === 0) {
+    return { key, value: undefined };
+  }
+  if (!rest.startsWith(" ") || rest.slice(1).length === 0) {
+    throw new Error("skill frontmatter is invalid");
+  }
+  return { key, value: parseFrontmatterScalar(rest.slice(1)) };
+}
+
+function parseFrontmatterScalar(raw: string): string {
+  if (raw.startsWith('"')) {
+    return unquoteYaml(raw);
+  }
+  if (
+    raw.includes("#") ||
+    raw.startsWith("|") ||
+    raw.startsWith(">") ||
+    raw === "-" ||
+    raw.startsWith("- ") ||
+    /^(?:true|false|yes|no|on|off|null|~)$/i.test(raw) ||
+    /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(raw)
+  ) {
+    throw new Error("skill frontmatter is invalid");
+  }
+  return raw;
+}
+
+function unquoteYaml(raw: string): string {
+  if (raw.length < 2 || !raw.startsWith('"') || !raw.endsWith('"')) {
+    throw new Error("skill frontmatter is invalid");
+  }
+  let value = "";
+  for (let index = 1; index < raw.length - 1; index += 1) {
+    const char = raw[index];
+    if (char === undefined || char === '"') {
+      throw new Error("skill frontmatter is invalid");
+    }
+    if (char === "\\") {
+      index += 1;
+      if (index >= raw.length - 1) {
+        throw new Error("skill frontmatter is invalid");
+      }
+      const escaped = raw[index];
+      if (escaped !== '"' && escaped !== "\\") {
+        throw new Error("skill frontmatter is invalid");
+      }
+      value += escaped;
+      continue;
+    }
+    value += char;
+  }
+  return value;
 }
 
 export function agentSkillsIndex(

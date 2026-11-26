@@ -139,7 +139,7 @@ flowchart LR
 | 校验 | Zod | 接口入参和 frontmatter 的必填项共用解析。不因此为每种 `type` 建表 |
 | Markdown | 一个解析端口 | frontmatter 与正文拆开。只识别 PRD 6.2 的两种 fence |
 | 对象存储 | S3 兼容端口 | 原件、Markdown 和站点 zip 都走这个端口。开发和生产都用单盘 `rustfs/rustfs:1.0.1`。单元测试可以用内存假实现，那不是部署选项 |
-| MCP | 官方 TypeScript SDK，同进程 Streamable HTTP | 工具函数直接调用操作层。路径是 `POST /mcp`。不启用旧的 SSE，不另起进程 |
+| MCP | 官方 TypeScript SDK，同进程 Streamable HTTP | 工具函数直接调用操作层。同一进程用 `io.modelcontextprotocol/skills` 提供 `skills/oneself` 的已发出字节，不另写 Skill。路径是 `POST /mcp`。不启用旧的 SSE，不另起进程 |
 | 测试 | Vitest | 领域规则不启动 HTTP。HTTP 和 MCP 各有一条契约测试，断言同一资料操作的结果一致，并断言 MCP 没有密钥管理工具 |
 | 架构约束 | dependency-cruiser | 领域层不能引用 Hono、React、数据库驱动或对象存储 SDK |
 | 部署 | `compose.yaml`：应用容器 + PostgreSQL + RustFS + 一个入口 | 与 MercLink 相同的单盘 RustFS 接法，但没有 Redis。入口是互斥 profile，安装默认 `local`（本机/局域网明文 HTTP）；公网用 cloudflared、caddy 或 tailscale，只做 HTTPS |
