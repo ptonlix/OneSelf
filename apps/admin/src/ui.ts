@@ -21,9 +21,10 @@ import {
   isReleaseId,
   toggleDraft,
 } from "./forms";
-import { hrefFor, parseAdminRoute, type AdminRoute } from "./routes";
+import { hrefFor, oauthReturnPath, parseAdminRoute, type AdminRoute } from "./routes";
 import { SkillScreen } from "./skill-view";
 import {
+  assignBrowserPath,
   pushBrowserPath,
   readBrowserLocation,
   readStoredSkillDigest,
@@ -52,6 +53,7 @@ import {
   ApiKeyCreateView,
   DeviceApprovalView,
   LoginView,
+  OauthConsentView,
   PasswordView,
   Shell,
   SiteApprovalView,
@@ -192,6 +194,11 @@ export function AdminApp(): ReactElement {
             return;
           }
           setSession({ status: "ready" });
+          const back = oauthReturnPath(readBrowserLocation().search);
+          if (back !== null) {
+            assignBrowserPath(back);
+            return;
+          }
           if (route.name === "login" || route.name === "unknown") go({ name: "home" });
         },
         onLogout: session.message === null ? null : logout,
@@ -211,6 +218,11 @@ export function AdminApp(): ReactElement {
         onFailure,
         onChanged: () => {
           setSession({ status: "ready" });
+          const back = oauthReturnPath(readBrowserLocation().search);
+          if (back !== null) {
+            assignBrowserPath(back);
+            return;
+          }
           if (route.name === "login" || route.name === "password" || route.name === "unknown") {
             go({ name: "home" });
           }
@@ -251,6 +263,39 @@ function shell(
   });
 }
 
+function OauthConsentScreen(props: {
+  client: AdminClient;
+  onFailure: (reason: unknown) => string;
+}): ReactElement {
+  const [sources, setSources] = useState<readonly string[] | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    void props.client
+      .listSources()
+      .then((listed) => {
+        if (!cancelled) setSources(listed.map((source) => source.id));
+      })
+      .catch((reason: unknown) => {
+        if (!cancelled) setMessage(props.onFailure(reason));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [props.client, props.onFailure]);
+  const location = readBrowserLocation();
+  const query = new URLSearchParams(location.search);
+  return createElement(OauthConsentView, {
+    action: `/oauth/authorize${location.search}`,
+    clientId: query.get("client_id") ?? "",
+    clientName: query.get("client_name"),
+    redirectUri: query.get("redirect_uri") ?? "",
+    sources: sources ?? [],
+    message,
+    ready: sources !== null,
+  });
+}
+
 function screenForRoute(
   route: AdminRoute,
   client: AdminClient,
@@ -269,6 +314,8 @@ function screenForRoute(
       return createElement(HomeScreen, { client, onFailure, onNavigate: go });
     case "records":
       return createElement(RecordsScreen, { client, onFailure });
+    case "oauth-approve":
+      return createElement(OauthConsentScreen, { client, onFailure });
     case "password":
       return createElement(PasswordScreen, {
         client,

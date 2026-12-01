@@ -6,6 +6,7 @@ export {
   facts,
   files,
   links,
+  oauth_clients,
   oauth_grants,
   owners,
   page_versions,

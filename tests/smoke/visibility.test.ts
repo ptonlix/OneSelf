@@ -99,7 +99,7 @@ it("lets the owner publish and hide one page without a new protocol operation", 
 
   const openapi = await (await server.request("/openapi.json")).text();
   expect(openapi).not.toContain("/admin/pages");
-  expect(await mcpToolNames(server)).not.toContain("set_visibility");
+  expect(await mcpToolNames(server, { cookie })).not.toContain("set_visibility");
   await server.close();
 });
 

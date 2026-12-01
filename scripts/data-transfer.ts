@@ -30,6 +30,7 @@ export const DATA_TABLES = [
   "api_keys",
   "api_key_requests",
   "oauth_grants",
+  "oauth_clients",
 ] as const;
 
 export type DataTable = (typeof DATA_TABLES)[number];

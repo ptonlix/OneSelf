@@ -237,10 +237,14 @@ export type McpToolListing = {
   inputSchema?: { properties?: Record<string, unknown>; required?: string[] };
 };
 
-export async function mcpTools(server: ServerHandle): Promise<McpToolListing[]> {
+export async function mcpTools(
+  server: ServerHandle,
+  extra: Record<string, string> = {},
+): Promise<McpToolListing[]> {
   const headers = {
     "content-type": "application/json",
     accept: "application/json, text/event-stream",
+    ...extra,
   };
   const init = await server.request("/mcp", {
     method: "POST",
@@ -266,8 +270,11 @@ export async function mcpTools(server: ServerHandle): Promise<McpToolListing[]> 
   return body.result?.tools ?? [];
 }
 
-export async function mcpToolNames(server: ServerHandle): Promise<string[]> {
-  return (await mcpTools(server)).map((tool) => tool.name);
+export async function mcpToolNames(
+  server: ServerHandle,
+  extra: Record<string, string> = {},
+): Promise<string[]> {
+  return (await mcpTools(server, extra)).map((tool) => tool.name);
 }
 
 export async function mcpCall(
@@ -291,9 +298,14 @@ export async function mcpCall(
     }),
   });
   const body = (await response.json()) as {
+    error?: string | { message?: string };
+    message?: string;
     result?: { content?: { text?: string }[]; isError?: boolean };
-    error?: { message?: string };
   };
-  const text = body.result?.content?.[0]?.text ?? body.error?.message ?? "";
+  if (response.status === 401 && typeof body.error === "string") {
+    return { error: body.error, message: body.message };
+  }
+  const rpcError = typeof body.error === "object" ? body.error.message : undefined;
+  const text = body.result?.content?.[0]?.text ?? rpcError ?? "";
   return JSON.parse(text) as Record<string, unknown>;
 }

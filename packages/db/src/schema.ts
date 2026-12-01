@@ -388,3 +388,22 @@ export const oauth_grants = pgTable(
     ),
   ],
 );
+
+export const oauth_clients = pgTable(
+  "oauth_clients",
+  {
+    client_id: text("client_id").primaryKey(),
+    redirect_uris: jsonb("redirect_uris").notNull(),
+    token_endpoint_auth_method: text("token_endpoint_auth_method").notNull(),
+    payload: jsonb("payload").notNull(),
+    created_at: timestamptz("created_at").notNull(),
+  },
+  (table) => [
+    check("oauth_clients_redirect_uris_array", sql`jsonb_typeof(${table.redirect_uris}) = 'array'`),
+    check(
+      "oauth_clients_token_endpoint_auth_method",
+      sql`${table.token_endpoint_auth_method} = 'none'`,
+    ),
+    check("oauth_clients_payload_object", sql`jsonb_typeof(${table.payload}) = 'object'`),
+  ],
+);

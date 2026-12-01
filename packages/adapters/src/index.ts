@@ -21,6 +21,8 @@ export {
   type LinkListFilter,
   type LinkRow,
   type NullablePresence,
+  type OauthClientInsert,
+  type OauthClientRow,
   type OauthGrantInsert,
   type OauthGrantPatch,
   type OauthGrantRow,

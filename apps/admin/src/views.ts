@@ -119,6 +119,8 @@ function crumbFor(route: AdminRoute): string {
       return "批准站点上线";
     case "password":
       return "修改密码";
+    case "oauth-approve":
+      return "批准客户端";
     default:
       return "星图";
   }
@@ -534,6 +536,135 @@ function summaryRows(
 }
 
 const DEVICE_REVOKE_HINT = "之后可在本页的「已批准设备」里单独作废这条授权，下一次请求即失效。";
+
+export function OauthConsentView(props: {
+  action: string;
+  clientId: string;
+  clientName: string | null;
+  redirectUri: string;
+  sources: readonly string[];
+  message: string | null;
+  ready: boolean;
+}): ReactElement {
+  return h(
+    "form",
+    { className: "page", method: "post", action: props.action },
+    pageHead(
+      "OAuth 2.0 · MCP",
+      "批准这个客户端",
+      "范围只在这一页决定。批准后，授权码会回到下面这个地址。",
+    ),
+    message(props.message),
+    h(
+      "div",
+      { className: "g2" },
+      h(
+        "div",
+        { className: "stack" },
+        h(
+          "section",
+          { className: "card card-b" },
+          h("div", { className: "kicker" }, "客户端"),
+          ...(props.clientName === null ? [] : [h("p", { className: "body-s" }, props.clientName)]),
+          h("p", { className: "mono body-s" }, props.clientId),
+          h("p", { className: "body-s" }, "会回到"),
+          h("p", { className: "mono body-s" }, props.redirectUri),
+          h(
+            "label",
+            { className: "field" },
+            h("span", null, "标签"),
+            h("input", {
+              className: "input",
+              name: "label",
+              type: "text",
+              autoComplete: "off",
+              maxLength: 80,
+              required: true,
+              placeholder: "例如 Codex · 这台电脑",
+            }),
+          ),
+          h("p", { className: "body-s" }, "用这个名字分辨这一次批准。"),
+        ),
+        h(
+          "section",
+          { className: "card card-b" },
+          nativeToggle(
+            "unrestricted_data",
+            "全部数据权限",
+            "包含以后新建的目录。打开后，下方目录不会写入批准。",
+          ),
+          nativeToggle("site_write", "允许改公开页", "可上传站点并申请上线；上线仍需你另行批准。"),
+        ),
+        props.ready
+          ? nativeSources(props.sources)
+          : h("p", { className: "body-s" }, "正在读取目录"),
+      ),
+      h(
+        "aside",
+        { className: "card card-b summary" },
+        h("div", { className: "kicker" }, "授权摘要"),
+        h("p", { className: "body-s" }, "访问令牌 15 分钟。刷新令牌会轮换，只保存在这个客户端。"),
+        h(
+          "button",
+          { className: "btn btn-lg btn-orbit wide", type: "submit", disabled: !props.ready },
+          "批准",
+        ),
+      ),
+    ),
+  );
+}
+
+function nativeToggle(name: string, title: string, detail: string): ReactElement {
+  return h(
+    "label",
+    { className: "tog" },
+    h("input", { className: "sr-only", type: "checkbox", name, value: "true" }),
+    h("span", { className: "switch", "aria-hidden": "true" }),
+    h("span", null, h("span", { className: "t" }, title), h("span", { className: "d" }, detail)),
+  );
+}
+
+function nativeSources(sources: readonly string[]): ReactElement {
+  return h(
+    "section",
+    { className: "card" },
+    h(
+      "div",
+      { className: "card-h" },
+      h("h3", null, "目录权限"),
+      h("span", { className: "cap mono" }, `sources · ${String(sources.length)}`),
+    ),
+    sources.length === 0
+      ? h("p", { className: "card-b body-s" }, "还没有可授权的目录。")
+      : h(
+          "div",
+          { className: "grant-list" },
+          ...sources.map((id, index) =>
+            h(
+              "div",
+              { key: id, className: "grant", role: "group", "aria-label": id },
+              h("span", { className: "n mono" }, srcDot(index), id),
+              h(
+                "span",
+                { className: "seg" },
+                nativeFlag(id, "read", "读", "r"),
+                nativeFlag(id, "write", "写", "w"),
+                nativeFlag(id, "visibility", "改可见性", "v"),
+              ),
+            ),
+          ),
+        ),
+  );
+}
+
+function nativeFlag(id: string, name: string, label: string, tone: string): ReactElement {
+  return h(
+    "label",
+    { key: name },
+    h("input", { type: "checkbox", name, value: id, "aria-label": `${id} ${label}` }),
+    h("span", { className: tone }, label),
+  );
+}
 
 export function DeviceApprovalView(props: {
   userCode: string;

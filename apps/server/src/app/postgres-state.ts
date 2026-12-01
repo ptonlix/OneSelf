@@ -1,6 +1,7 @@
 import type {
   ApiKeyInsert,
   ApiKeyRequestInsert,
+  OauthClientInsert,
   OauthGrantInsert,
   PostgresStore,
 } from "@oneself/adapters";
@@ -75,6 +76,14 @@ export type OauthGrantRecord = {
   accessTokens: AccessTokenRecord[];
 };
 
+export type OauthClientRecord = {
+  clientId: string;
+  redirectUris: string[];
+  tokenEndpointAuthMethod: "none";
+  payload: Record<string, unknown>;
+  createdAt: string;
+};
+
 export type SiteFileRecord = {
   releaseId: string;
   path: string;
@@ -87,6 +96,7 @@ export type LoadedProjection = {
   readonly apiKeys: ApiKeyRecord[];
   readonly apiKeyRequests: ApiKeyRequestRecord[];
   readonly grants: OauthGrantRecord[];
+  readonly clients: OauthClientRecord[];
   readonly siteFiles: SiteFileRecord[];
 };
 
@@ -109,6 +119,7 @@ export async function loadProjection(
   const apiKeyRows = await store.listApiKeys();
   const requestRows = await store.listApiKeyRequests();
   const grantRows = await store.listOauthGrants();
+  const clientRows = await store.listOauthClients();
 
   const links = groupBy(linkRows, (row) => pageKey(row.from_source, row.from_slug));
   const facts = groupBy(factRows, (row) => pageKey(row.source, row.slug));
@@ -265,6 +276,26 @@ export async function loadProjection(
       createdAt: iso(grant.created_at),
       accessTokens: [],
     })),
+    clients: clientRows.flatMap((client) => {
+      const payload = recordOrNull(client.payload);
+      const redirectUris = stringList(client.redirect_uris);
+      if (
+        payload === null ||
+        client.token_endpoint_auth_method !== "none" ||
+        redirectUris.length === 0
+      ) {
+        return [];
+      }
+      return [
+        {
+          clientId: client.client_id,
+          redirectUris,
+          tokenEndpointAuthMethod: "none" as const,
+          payload,
+          createdAt: iso(client.created_at),
+        },
+      ];
+    }),
     siteFiles,
   };
 }
@@ -513,6 +544,16 @@ export function apiKeyRequestInsert(record: ApiKeyRequestRecord): ApiKeyRequestI
     expires_at: new Date(record.expiresAt),
     created_at: new Date(record.createdAt),
     api_key_id: record.apiKeyId,
+  };
+}
+
+export function oauthClientInsert(record: OauthClientRecord): OauthClientInsert {
+  return {
+    client_id: record.clientId,
+    redirect_uris: [...record.redirectUris],
+    token_endpoint_auth_method: record.tokenEndpointAuthMethod,
+    payload: { ...record.payload },
+    created_at: new Date(record.createdAt),
   };
 }
 
