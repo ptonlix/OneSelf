@@ -68,6 +68,7 @@ export async function createServer(options: CreateServerOptions = {}): Promise<S
       ...(options.log === undefined ? {} : { log: options.log }),
       ...(options.postgres === undefined ? {} : { postgres: options.postgres }),
       ...(options.seedGrants === undefined ? {} : { seedGrants: options.seedGrants }),
+      ...(options.seedClients === undefined ? {} : { seedClients: options.seedClients }),
     },
     objectStore,
   );

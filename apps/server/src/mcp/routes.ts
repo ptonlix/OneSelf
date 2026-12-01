@@ -20,6 +20,19 @@ function schemaFor(name: string): z.ZodType {
 export function mountMcp(app: Hono, runtime: Runtime): void {
   app.post("/mcp", async (c) => {
     const actor = await runtime.authenticate(c.req.raw);
+    if (actor.credential.kind === "anonymous") {
+      return new Response(
+        JSON.stringify({ error: "unauthorized", message: "authentication required" }),
+        {
+          status: 401,
+          headers: {
+            "content-type": "application/json; charset=utf-8",
+            "cache-control": "no-store",
+            "www-authenticate": `Bearer resource_metadata="${runtime.origin}/.well-known/oauth-protected-resource"`,
+          },
+        },
+      );
+    }
     const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true });
     const server = new McpServer({ name: "oneself", version: "1" });
     for (const tool of generateTransports().mcp) {

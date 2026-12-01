@@ -51,7 +51,7 @@ it("omits key tools from MCP and ignores a spoofed forwarding header", async () 
     markdown: page,
   });
   expect(anonymous.error).toBe("unauthorized");
-  const names = await mcpToolNames(server);
+  const names = await mcpToolNames(server, { cookie });
   expect(names).not.toContain("create_api_key");
   expect(names).not.toContain("list_api_keys");
   expect(names).not.toContain("revoke_api_key");
@@ -166,7 +166,8 @@ it("generates OpenAPI parameters from the MCP input schemas", async () => {
   const server = await boot();
   const document = await readJson(await server.request("/openapi.json"));
   const byId = openApiOperations(document.paths);
-  const tools = await mcpTools(server);
+  const cookie = await owner(server);
+  const tools = await mcpTools(server, { cookie });
   expect(tools.map((tool) => tool.name).sort()).toEqual(
     operations
       .filter((operation) => !operation.httpOnly)
@@ -385,7 +386,7 @@ it("lists every error code of a shared status in one OpenAPI response", async ()
   await server.close();
 });
 
-it("advertises only the device-code OAuth metadata", async () => {
+it("advertises device-code and authorization-code OAuth metadata", async () => {
   const server = await boot();
   const response = await server.request("/.well-known/oauth-authorization-server", {
     headers: { host: "evil.example" },
@@ -395,7 +396,17 @@ it("advertises only the device-code OAuth metadata", async () => {
     issuer: ORIGIN,
     device_authorization_endpoint: `${ORIGIN}/oauth/device/auth`,
     token_endpoint: `${ORIGIN}/oauth/token`,
-    grant_types_supported: ["urn:ietf:params:oauth:grant-type:device_code", "refresh_token"],
+    authorization_endpoint: `${ORIGIN}/oauth/authorize`,
+    registration_endpoint: `${ORIGIN}/oauth/register`,
+    grant_types_supported: [
+      "authorization_code",
+      "urn:ietf:params:oauth:grant-type:device_code",
+      "refresh_token",
+    ],
+    response_types_supported: ["code"],
+    code_challenge_methods_supported: ["S256"],
+    token_endpoint_auth_methods_supported: ["none"],
+    client_id_metadata_document_supported: true,
   });
   await server.close();
 });
@@ -461,9 +472,10 @@ it("serves one oneself skill and rejects the old names", async () => {
     expect(missing.status, path).toBe(404);
     expect((await readJson(missing)).error).toBe("not_found");
   }
-  const mcp = await mcpCall(server, "get_skill", { name: "context-management" });
+  const cookie = await owner(server);
+  const mcp = await mcpCall(server, "get_skill", { name: "context-management" }, { cookie });
   expect(mcp.error).toBe("not_found");
-  const publicPageSkill = await mcpCall(server, "get_skill", { name: "public-page" });
+  const publicPageSkill = await mcpCall(server, "get_skill", { name: "public-page" }, { cookie });
   expect(publicPageSkill.error).toBe("not_found");
   await server.close();
 });

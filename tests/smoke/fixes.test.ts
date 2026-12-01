@@ -342,7 +342,7 @@ it("lists oauth grants to the owner without any token material", async () => {
   expect(await page.text()).toContain("ADMIN-DIST");
 
   expect(await (await server.request("/openapi.json")).text()).not.toContain("oauth-grants");
-  expect((await mcpToolNames(server)).join(" ")).not.toMatch(/oauth.?grant/i);
+  expect((await mcpToolNames(server, { cookie })).join(" ")).not.toMatch(/oauth.?grant/i);
   await server.close();
 
   const fresh = await boot();

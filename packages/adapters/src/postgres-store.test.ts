@@ -225,6 +225,21 @@ describe.skipIf(!runPostgresTests)("postgres store", () => {
     await store.updateOauthGrant("grant_01", { refresh_token_hash: OTHER_HASH });
     expect((await store.findOauthGrant("grant_01"))?.refresh_token_hash).toBe(OTHER_HASH);
 
+    await store.upsertOauthClient({
+      client_id: "client_01",
+      redirect_uris: ["https://client.example/callback"],
+      token_endpoint_auth_method: "none",
+      payload: {
+        client_id: "client_01",
+        redirect_uris: ["https://client.example/callback"],
+        token_endpoint_auth_method: "none",
+      },
+      created_at: createdAt,
+    });
+    expect((await store.listOauthClients()).some((row) => row.client_id === "client_01")).toBe(
+      true,
+    );
+
     await store.insertSiteActivation({
       id: "act_01",
       release_id: RELEASE,

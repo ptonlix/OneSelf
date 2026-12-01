@@ -65,11 +65,13 @@ import {
   apiKeyInsert,
   apiKeyRequestInsert,
   loadProjection,
+  oauthClientInsert,
   oauthGrantInsert,
   saveDomain,
   type ApiKeyRecord,
   type ApiKeyRequestRecord,
   type LoadedProjection,
+  type OauthClientRecord,
   type OauthGrantRecord,
   type OwnerRecord,
   type SiteFileRecord,
@@ -96,7 +98,12 @@ import {
   removeTag,
 } from "./structure.ts";
 import { readZip, writeStoredZip } from "./zip.ts";
-import { createOauthEngine, type OauthEngine, type PersistedGrant } from "../oauth/engine.ts";
+import {
+  createOauthEngine,
+  type OauthEngine,
+  type PersistedClient,
+  type PersistedGrant,
+} from "../oauth/engine.ts";
 
 const RATE_WINDOW_MS = 60_000;
 
@@ -117,6 +124,7 @@ export type ServerOptions = {
   readonly log?: (line: string) => void;
   readonly postgres?: PostgresHandle;
   readonly seedGrants?: readonly OauthGrantRecord[];
+  readonly seedClients?: readonly OauthClientRecord[];
 };
 
 type RuntimeOptions = ServerOptions & {
@@ -155,7 +163,7 @@ export type OauthHttpResult = {
   readonly body: Record<string, unknown>;
 };
 
-type RateScope = "search" | "upload" | "login" | "device";
+type RateScope = "search" | "upload" | "login" | "device" | "register";
 
 export class StartupRefused extends Error {
   constructor() {
@@ -177,6 +185,7 @@ export class Runtime {
   #apiKeys: ApiKeyRecord[] = [];
   #apiKeyRequests: ApiKeyRequestRecord[] = [];
   #grants: OauthGrantRecord[] = [];
+  #clients: OauthClientRecord[] = [];
   #engine: OauthEngine | null = null;
   #siteFiles: SiteFileRecord[] = [];
   #publicPageDist: string;
@@ -210,6 +219,7 @@ export class Runtime {
     this.#apiKeys = options.loaded?.apiKeys ?? [];
     this.#apiKeyRequests = options.loaded?.apiKeyRequests ?? [];
     this.#grants = options.loaded?.grants ?? [...(options.seedGrants ?? [])];
+    this.#clients = options.loaded?.clients ?? [...(options.seedClients ?? [])];
     this.#siteFiles = options.loaded?.siteFiles ?? [];
     this.#postgres = options.postgres ?? null;
     this.#store = options.postgres?.store ?? null;
@@ -312,7 +322,7 @@ export class Runtime {
   }
 
   allow(scope: RateScope, address: string): Promise<boolean> {
-    const limit = scope === "login" || scope === "device" ? 10 : 30;
+    const limit = scope === "login" || scope === "device" || scope === "register" ? 10 : 30;
     return this.exclusive(() => {
       const now = this.clock.now().getTime();
       const key = `${scope}:${address}`;
@@ -1763,8 +1773,9 @@ export class Runtime {
       }
       this.#engine = await createOauthEngine({
         origin: this.origin,
-        authorizationCode: this.oauthAuthorizationCode,
+        authorizationCode: true,
         grants: this.#grants.map(persistedGrant),
+        clients: this.#clients.map(persistedClient),
         now: () => this.clock.iso(),
         insertGrant: async (grant) => {
           const record = grantRecord(grant);
@@ -1804,16 +1815,38 @@ export class Runtime {
             deleted_at: grant.deletedAt === null ? null : new Date(grant.deletedAt),
           });
         },
+        upsertClient: async (client) => {
+          const record = clientRecord(client);
+          const index = this.#clients.findIndex((item) => item.clientId === record.clientId);
+          if (index >= 0) {
+            const current = this.#clients[index];
+            if (current !== undefined) {
+              record.createdAt = current.createdAt;
+            }
+            this.#clients[index] = record;
+          } else {
+            this.#clients.push(record);
+          }
+          await this.#store?.upsertOauthClient(oauthClientInsert(record));
+        },
       });
     });
   }
 
-  oauthRequest(request: Request, path: "/device/auth" | "/token"): Promise<Response> {
+  oauthRequest(request: Request, path: "/device/auth" | "/token" | "/reg"): Promise<Response> {
     return this.exclusive(async () => {
       const engine = this.#requireEngine();
       engine.sweep(Math.max(Date.now(), this.clock.now().getTime()));
       return engine.handle(request, path);
     });
+  }
+
+  oauthClients(): readonly OauthClientRecord[] {
+    return this.#clients.map((client) => ({
+      ...client,
+      redirectUris: [...client.redirectUris],
+      payload: { ...client.payload },
+    }));
   }
 
   oauthGrants(): readonly OauthGrantRecord[] {
@@ -1868,20 +1901,31 @@ export class Runtime {
     actor: Actor,
     input: { challenge: string; method: string; siteWrite: boolean; sources: SourceGrant[] },
   ): Promise<DomainResult<{ code: string }>> {
-    return this.exclusive(async () => {
-      if (!this.oauthAuthorizationCode) {
-        return fail("not_found", "authorization code is not enabled");
-      }
-      const allowed = this.#ownerActor(actor);
-      if (!allowed.ok) {
-        return allowed;
-      }
-      if (input.method !== "S256" || input.challenge.length === 0) {
-        return fail("invalid", "pkce challenge is invalid");
-      }
-      const issued = await this.#requireEngine().issueAuthCode(input);
-      return ok(issued);
-    });
+    return this.issueOwnerAuthCode(actor, input, this.oauthAuthorizationCode);
+  }
+
+  issueBrowserAuthCode(
+    actor: Actor,
+    input: {
+      challenge: string;
+      method: string;
+      siteWrite: boolean;
+      unrestrictedData: boolean;
+      sources: SourceGrant[];
+      label: string;
+      clientId: string;
+      redirectUri: string;
+    },
+  ): Promise<DomainResult<{ code: string }>> {
+    return this.issueOwnerAuthCode(actor, input, true);
+  }
+
+  oauthClientAllows(clientId: string, redirectUri: string): Promise<boolean> {
+    return this.#requireEngine().clientAllows(clientId, redirectUri);
+  }
+
+  oauthClientName(clientId: string): Promise<string | null> {
+    return this.#requireEngine().clientName(clientId);
   }
 
   oauthToken(params: URLSearchParams): Promise<OauthHttpResult> {
@@ -2274,6 +2318,45 @@ export class Runtime {
     return this.#engine;
   }
 
+  issueOwnerAuthCode(
+    actor: Actor,
+    input: {
+      challenge: string;
+      method: string;
+      siteWrite: boolean;
+      sources: SourceGrant[];
+      unrestrictedData?: boolean;
+      label?: string | null;
+      clientId?: string;
+      redirectUri?: string;
+    },
+    enabled: boolean,
+  ): Promise<DomainResult<{ code: string }>> {
+    return this.exclusive(async () => {
+      if (!enabled) {
+        return fail("not_found", "authorization code is not enabled");
+      }
+      const allowed = this.#ownerActor(actor);
+      if (!allowed.ok) {
+        return allowed;
+      }
+      if (input.method !== "S256" || input.challenge.length === 0) {
+        return fail("invalid", "pkce challenge is invalid");
+      }
+      const issued = await this.#requireEngine().issueAuthCode({
+        challenge: input.challenge,
+        method: input.method,
+        siteWrite: input.siteWrite,
+        unrestrictedData: input.unrestrictedData ?? false,
+        sources: input.unrestrictedData === true ? [] : input.sources,
+        label: input.label ?? null,
+        clientId: input.clientId ?? "oneself",
+        redirectUri: input.redirectUri ?? `${this.origin}/oauth/callback`,
+      });
+      return ok(issued);
+    });
+  }
+
   #ownerActor(actor: Actor): DomainResult<true> {
     if (actor.credential.kind === "anonymous") {
       return fail("unauthorized", "authentication required");
@@ -2414,6 +2497,26 @@ function searchableSources(
     return undefined;
   }
   return credential.sources.filter((source) => source.read).map((source) => source.id);
+}
+
+function persistedClient(client: OauthClientRecord): PersistedClient {
+  return {
+    clientId: client.clientId,
+    redirectUris: [...client.redirectUris],
+    tokenEndpointAuthMethod: client.tokenEndpointAuthMethod,
+    payload: { ...client.payload },
+    createdAt: client.createdAt,
+  };
+}
+
+function clientRecord(client: PersistedClient): OauthClientRecord {
+  return {
+    clientId: client.clientId,
+    redirectUris: [...client.redirectUris],
+    tokenEndpointAuthMethod: client.tokenEndpointAuthMethod,
+    payload: { ...client.payload },
+    createdAt: client.createdAt,
+  };
 }
 
 function persistedGrant(grant: OauthGrantRecord): PersistedGrant {

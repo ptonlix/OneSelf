@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { hrefFor, parseAdminRoute } from "./routes";
+import { hrefFor, oauthReturnPath, parseAdminRoute } from "./routes";
 
 describe("admin routes", () => {
+  it("returns only to the oauth authorize page", () => {
+    expect(oauthReturnPath("?next=%2Foauth%2Fauthorize%3Fclient_id%3Doneself")).toBe(
+      "/oauth/authorize?client_id=oneself",
+    );
+    expect(oauthReturnPath("?next=https://evil.example")).toBeNull();
+  });
+
   it("keeps the device user code in the query", () => {
     const route = parseAdminRoute("/admin/device/", "?user_code=WDJB-MJHT");
     expect(route).toEqual({ name: "device", userCode: "WDJB-MJHT" });

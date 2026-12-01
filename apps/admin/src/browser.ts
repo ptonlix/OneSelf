@@ -77,6 +77,13 @@ export async function writeClipboard(text: string): Promise<boolean> {
   }
 }
 
+export function assignBrowserPath(url: string): void {
+  const location = readGlobal("location");
+  const assign = (location.target as { assign?: unknown }).assign;
+  if (typeof assign !== "function") return;
+  (assign as (this: unknown, value: string) => void).call(location.target, url);
+}
+
 export function pushBrowserPath(url: string): void {
   const history = readGlobal("history");
   const pushState = history.pushState;

@@ -5,6 +5,7 @@ import {
   facts,
   files,
   links,
+  oauth_clients,
   oauth_grants,
   owners,
   page_versions,
@@ -56,6 +57,8 @@ export type ApiKeyRequestRow = typeof api_key_requests.$inferSelect;
 export type ApiKeyRequestInsert = typeof api_key_requests.$inferInsert;
 export type OauthGrantRow = typeof oauth_grants.$inferSelect;
 export type OauthGrantInsert = typeof oauth_grants.$inferInsert;
+export type OauthClientRow = typeof oauth_clients.$inferSelect;
+export type OauthClientInsert = typeof oauth_clients.$inferInsert;
 
 /** `deleted_at` filter. Omitted and `"any"` both return every row. */
 export type NullablePresence = "any" | "null" | "not_null";
@@ -218,6 +221,9 @@ export type PostgresStore = {
   findOauthGrant(id: string): Promise<OauthGrantRow | null>;
   listOauthGrants(): Promise<OauthGrantRow[]>;
   updateOauthGrant(id: string, patch: OauthGrantPatch): Promise<void>;
+
+  upsertOauthClient(row: OauthClientInsert): Promise<void>;
+  listOauthClients(): Promise<OauthClientRow[]>;
 };
 
 export type PostgresHandle = {
@@ -602,6 +608,26 @@ function createPostgresStore<TResult extends PgQueryResultHKT>(
         return;
       }
       await db.update(oauth_grants).set(set).where(eq(oauth_grants.id, id));
+    },
+
+    async upsertOauthClient(row) {
+      await db
+        .insert(oauth_clients)
+        .values(row)
+        .onConflictDoUpdate({
+          target: oauth_clients.client_id,
+          set: {
+            redirect_uris: sql`excluded.redirect_uris`,
+            token_endpoint_auth_method: sql`excluded.token_endpoint_auth_method`,
+            payload: sql`excluded.payload`,
+          },
+        });
+    },
+    listOauthClients() {
+      return db
+        .select()
+        .from(oauth_clients)
+        .orderBy(asc(oauth_clients.created_at), asc(oauth_clients.client_id));
     },
   };
 }

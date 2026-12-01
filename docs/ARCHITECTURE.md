@@ -292,6 +292,7 @@ Markdown 的权威副本是对象，不是表里的正文。Postgres 不保存�
 | `api_keys` | 已生效密钥的哈希、标签、权限、作废时间、最近使用时间 |
 | `api_key_requests` | 待批准的密钥请求、要求的权限和过期时间 |
 | `oauth_grants` | 授权范围、是否全部数据权限、所属人标签、刷新令牌哈希、当前刷新到期、最近使用、作废时间 |
+| `oauth_clients` | 动态注册的公开客户端。`client_id`、回调、`token_endpoint_auth_method` 和重新加载所需的元数据 |
 
 写入一页：
 
@@ -425,10 +426,14 @@ GET  /.well-known/agent-skills/index.json
 | --- | --- | --- |
 | GET | `/.well-known/pcp` | 绝对地址形式的协议版本、操作清单、OpenAPI、MCP、OAuth 和产品 Skill；另有认证头、公开接口和上传限制 |
 | GET | `/.well-known/agent-skills/index.json` | 安装索引。只有 `oneself`，`type` 为 `archive`，`Cache-Control` 为 `no-store` |
-| GET | `/.well-known/oauth-authorization-server` | 生产只广告设备码 |
+| GET | `/.well-known/oauth-authorization-server` | 设备码和授权码加 PKCE。注册端点给 MCP 客户端 |
 | POST | `/oauth/device/auth` | 申请设备码。验证页是 `/admin/device` |
 | POST | `/oauth/token` | 换访问令牌或刷新 |
-| POST | `/mcp` | Streamable HTTP。认证头与 PCP 相同 |
+| GET | `/oauth/authorize` | 校验本地查询后，未登录转到 `/admin/login`，须改密转到 `/admin/password`，否则转到 `/admin/oauth/approve`。匿名请求不解析客户端 |
+| POST | `/oauth/authorize` | 同意表单提交到这里。所属人会话批准后 302 到已登记回调 |
+| POST | `/oauth/register` | 动态注册公开客户端。只接受允许的回调 |
+| GET | `/.well-known/oauth-protected-resource` | MCP 资源元数据。无凭据的 `POST /mcp` 用它发起 401 |
+| POST | `/mcp` | Streamable HTTP。认证头与 PCP 相同。无凭据返回 401 |
 | GET | `/openapi.json` | 由注册表和 MCP 同一份输入 schema 生成，含参数、请求体和认证方式 |
 | POST | `/admin/login` | 所属人登录 |
 | POST | `/admin/password` | 修改密码。未改密前其他管理操作和 PCP 都拒绝 |

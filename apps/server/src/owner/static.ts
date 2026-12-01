@@ -13,6 +13,7 @@ const ADMIN_PAGES = new Set([
   // GET /admin/skill has no file; refresh and a direct open fall back to the app.
   "skill",
   "device",
+  "oauth/approve",
   "api-keys/new",
   "site-activations/new",
   // GET /admin/oauth-grants answers JSON only for Accept: application/json; a browser gets the app.

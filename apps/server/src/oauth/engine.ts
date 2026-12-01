@@ -1,10 +1,11 @@
 import { generateKeyPairSync, type JsonWebKey } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 
-import Provider from "oidc-provider";
+import Provider, { errors } from "oidc-provider";
 import type { SourceGrant } from "@oneself/domain";
 
 import { sha256Hex } from "../app/ids.ts";
+import { allowRedirect, loopbackHostAliases, redirectMatches } from "./redirect.ts";
 
 const CLIENT_ID = "oneself";
 const ACCOUNT_ID = "owner";
@@ -37,6 +38,14 @@ export type GrantPatch = {
   deletedAt?: string | null;
 };
 
+export type PersistedClient = {
+  clientId: string;
+  redirectUris: string[];
+  tokenEndpointAuthMethod: "none";
+  payload: Record<string, unknown>;
+  createdAt: string;
+};
+
 type TokenPayload = Record<string, unknown>;
 
 type DeviceCodeRecord = {
@@ -53,9 +62,17 @@ type AccessTokenRecord = {
   isExpired: boolean;
 };
 
+type OauthClientModel = {
+  readonly redirectUris: readonly string[];
+  readonly clientName?: string;
+};
+
 type ProviderModels = {
   callback(): (req: IncomingMessage, res: ServerResponse) => void;
   on(event: string, listener: (...args: unknown[]) => void): void;
+  Client: {
+    find(id: string): Promise<OauthClientModel | undefined>;
+  };
   DeviceCode: {
     findByUserCode(
       userCode: string,
@@ -77,7 +94,7 @@ type StoredModel = {
 };
 
 export type OauthEngine = {
-  handle(request: Request, path: "/device/auth" | "/token"): Promise<Response>;
+  handle(request: Request, path: "/device/auth" | "/token" | "/reg"): Promise<Response>;
   approveDevice(
     userCode: string,
     input: {
@@ -91,8 +108,14 @@ export type OauthEngine = {
     challenge: string;
     method: string;
     siteWrite: boolean;
+    unrestrictedData: boolean;
     sources: SourceGrant[];
+    label: string | null;
+    clientId: string;
+    redirectUri: string;
   }): Promise<{ code: string }>;
+  clientAllows(clientId: string, redirectUri: string): Promise<boolean>;
+  clientName(clientId: string): Promise<string | null>;
   grantForAccessToken(token: string): Promise<PersistedGrant | null>;
   revoke(id: string): Promise<boolean>;
   remove(id: string): Promise<boolean>;
@@ -106,9 +129,11 @@ type EngineOptions = {
   readonly origin: string;
   readonly authorizationCode: boolean;
   readonly grants: readonly PersistedGrant[];
+  readonly clients: readonly PersistedClient[];
   readonly now: () => string;
   readonly insertGrant: (grant: PersistedGrant) => Promise<void>;
   readonly updateGrant: (id: string, patch: GrantPatch) => Promise<void>;
+  readonly upsertClient: (client: PersistedClient) => Promise<void>;
 };
 
 let signingKeys: { keys: JsonWebKey[] } | undefined;
@@ -118,8 +143,9 @@ export async function createOauthEngine(options: EngineOptions): Promise<OauthEn
   const memory = new Map<string, Map<string, StoredModel>>();
   const userCodes = new Map<string, string>();
   const adapter = createAdapter(memory, userCodes, grants, options);
-  seed(memory, grants);
+  seed(memory, grants, options.clients);
   const redirectUri = `${options.origin}/oauth/callback`;
+  const resource = `${options.origin}/mcp`;
   const provider = new Provider(options.origin, {
     adapter,
     clients: [
@@ -137,6 +163,16 @@ export async function createOauthEngine(options: EngineOptions): Promise<OauthEn
       deviceFlow: { enabled: true },
       devInteractions: { enabled: false },
       revocation: { enabled: true },
+      registration: { enabled: true },
+      clientIdMetadataDocument: { enabled: true, ack: "draft-02" },
+      resourceIndicators: {
+        getResourceServerInfo(_ctx: unknown, indicator: string) {
+          if (indicator !== resource) {
+            throw new errors.InvalidTarget();
+          }
+          return { scope: "offline_access" };
+        },
+      },
     },
     ttl: {
       AccessToken: ACCESS_TTL_SECONDS,
@@ -173,6 +209,9 @@ export async function createOauthEngine(options: EngineOptions): Promise<OauthEn
   return {
     async handle(request, path) {
       sweepMaps(memory, userCodes, Date.now());
+      if (path === "/reg") {
+        return forward(request, port, options.origin, path);
+      }
       const params = await formParams(request);
       if (!params.has("client_id")) {
         params.set("client_id", CLIENT_ID);
@@ -192,7 +231,11 @@ export async function createOauthEngine(options: EngineOptions): Promise<OauthEn
           message: "authorization code is not enabled",
         });
       }
-      if (grantType === "authorization_code" && !params.has("redirect_uri")) {
+      if (
+        grantType === "authorization_code" &&
+        !params.has("redirect_uri") &&
+        (params.get("client_id") ?? CLIENT_ID) === CLIENT_ID
+      ) {
         params.set("redirect_uri", redirectUri);
       }
       if (path === "/token") {
@@ -262,24 +305,50 @@ export async function createOauthEngine(options: EngineOptions): Promise<OauthEn
       await options.insertGrant(record);
       return "ok";
     },
+    async clientAllows(clientId, redirectUriToCheck) {
+      if (!allowRedirect(redirectUriToCheck)) {
+        return false;
+      }
+      try {
+        const client = await provider.Client.find(clientId);
+        return redirectMatches(client?.redirectUris ?? [], redirectUriToCheck);
+      } catch {
+        return false;
+      }
+    },
+    async clientName(clientId) {
+      try {
+        const client = await provider.Client.find(clientId);
+        const name = client?.clientName;
+        return typeof name === "string" && name.length > 0 ? name : null;
+      } catch {
+        return null;
+      }
+    },
     async issueAuthCode(input) {
-      const grant = new provider.Grant({ accountId: ACCOUNT_ID, clientId: CLIENT_ID });
+      // MCP clients send this resource. Refresh tokens copy it from the code.
+      const grant = new provider.Grant({
+        accountId: ACCOUNT_ID,
+        clientId: input.clientId,
+        resources: { [resource]: "offline_access" },
+      });
       const id = await grant.save();
       const code = new provider.AuthorizationCode({
         accountId: ACCOUNT_ID,
-        clientId: CLIENT_ID,
+        clientId: input.clientId,
         grantId: id,
         scope: "offline_access",
         codeChallenge: input.challenge,
         codeChallengeMethod: input.method,
-        redirectUri,
+        redirectUri: input.redirectUri,
+        resource,
       });
       const value = await code.save();
       const record: PersistedGrant = {
         id,
-        label: null,
+        label: input.label,
         siteWrite: input.siteWrite,
-        unrestrictedData: false,
+        unrestrictedData: input.unrestrictedData,
         sources: input.sources.map((source) => ({ ...source })),
         refreshTokenHash: null,
         rotatedRefreshHashes: [],
@@ -365,8 +434,22 @@ function createAdapter(
 
     async upsert(id: string, payload: TokenPayload, expiresIn: number): Promise<void> {
       const bucket = bucketFor(memory, this.name);
+      if (this.name === "Client") {
+        const stored = withLoopbackHosts(withoutSecret(payload));
+        delete stored.client_secret;
+        bucket.set(id, {
+          payload: stored,
+          expiresAt: Number.POSITIVE_INFINITY,
+          grantId: null,
+          userCode: null,
+        });
+        await rememberClient(options, id, stored);
+        return;
+      }
       const grantId = typeof payload.grantId === "string" ? payload.grantId : null;
-      const expiresAt = Date.now() + expiresIn * 1000;
+      const expiresAt = Number.isFinite(expiresIn)
+        ? Date.now() + expiresIn * 1000
+        : Number.POSITIVE_INFINITY;
       if (this.name === "RefreshToken") {
         const hash = sha256Hex(id);
         const stored = withoutSecret(payload);
@@ -470,20 +553,34 @@ function createAdapter(
 function seed(
   memory: Map<string, Map<string, StoredModel>>,
   grants: Map<string, PersistedGrant>,
+  clients: readonly PersistedClient[],
 ): void {
   const now = Math.floor(Date.now() / 1000);
+  const clientsBucket = bucketFor(memory, "Client");
+  for (const client of clients) {
+    clientsBucket.set(client.clientId, {
+      payload: withLoopbackHosts({ ...client.payload }),
+      expiresAt: Number.POSITIVE_INFINITY,
+      grantId: null,
+      userCode: null,
+    });
+  }
   const grantsBucket = bucketFor(memory, "Grant");
   const refresh = bucketFor(memory, "RefreshToken");
   for (const grant of grants.values()) {
     if (grant.deletedAt !== null) {
       continue;
     }
+    // A restarted refresh fails with client mismatch when this stays "oneself".
+    const clientId = storedClientId(grant);
+    const resources = storedResources(grant);
     grantsBucket.set(grant.id, {
       payload: {
         jti: grant.id,
         kind: "Grant",
         accountId: ACCOUNT_ID,
-        clientId: CLIENT_ID,
+        clientId,
+        ...(resources === undefined ? {} : { resources }),
         iat: now,
         exp: now + REFRESH_TTL_SECONDS,
       },
@@ -505,7 +602,7 @@ function seed(
           kind: "RefreshToken",
           consumed: true,
           grantId: grant.id,
-          clientId: CLIENT_ID,
+          clientId,
           accountId: ACCOUNT_ID,
           iat: now,
           exp: now + REFRESH_TTL_SECONDS,
@@ -676,6 +773,79 @@ function cloneGrant(grant: PersistedGrant): PersistedGrant {
 
 function normalizeUserCode(value: string): string {
   return value.replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+}
+
+function storedClientId(grant: PersistedGrant): string {
+  const payload = grant.refreshTokenPayload;
+  if (payload !== null) {
+    const value = payload.clientId ?? payload.client_id;
+    if (typeof value === "string" && value.length > 0) {
+      return value;
+    }
+  }
+  return CLIENT_ID;
+}
+
+function storedResources(grant: PersistedGrant): Record<string, string> | undefined {
+  const resource = grant.refreshTokenPayload?.resource;
+  if (typeof resource !== "string" || resource.length === 0) {
+    return undefined;
+  }
+  return { [resource]: "offline_access" };
+}
+
+async function rememberClient(
+  options: EngineOptions,
+  id: string,
+  payload: TokenPayload,
+): Promise<void> {
+  const redirects = redirectList(payload);
+  if (redirects.length === 0 || payload.token_endpoint_auth_method !== "none") {
+    return;
+  }
+  const stored: TokenPayload = { ...payload };
+  delete stored.client_secret;
+  await options.upsertClient({
+    clientId: id,
+    redirectUris: redirects,
+    tokenEndpointAuthMethod: "none",
+    payload: stored,
+    createdAt: options.now(),
+  });
+}
+
+function withLoopbackHosts(payload: TokenPayload): TokenPayload {
+  const redirects = loopbackHostAliases(redirectList(payload));
+  if (redirects.length === 0) {
+    return payload;
+  }
+  return { ...payload, redirect_uris: redirects, redirectUris: redirects };
+}
+
+function redirectList(payload: TokenPayload): string[] {
+  const value = payload.redirect_uris ?? payload.redirectUris;
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value.filter((item): item is string => typeof item === "string");
+}
+
+async function forward(
+  request: Request,
+  port: number,
+  origin: string,
+  path: string,
+): Promise<Response> {
+  const response = await fetch(`http://127.0.0.1:${String(port)}${path}`, {
+    method: "POST",
+    headers: {
+      "content-type": request.headers.get("content-type") ?? "application/json",
+      host: new URL(origin).host,
+    },
+    body: await request.arrayBuffer(),
+  });
+  const body = (await response.json()) as Record<string, unknown>;
+  return oauthJson(response.status, body);
 }
 
 async function formParams(request: Request): Promise<URLSearchParams> {

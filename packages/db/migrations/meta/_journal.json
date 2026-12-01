@@ -43,6 +43,13 @@
       "when": 1792972800000,
       "tag": "0005_oauth_grant_deleted_at",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1793059200000,
+      "tag": "0006_oauth_clients",
+      "breakpoints": true
     }
   ]
 }

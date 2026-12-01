@@ -4,6 +4,7 @@ export type AdminRoute =
   | { readonly name: "skill" }
   | { readonly name: "login" }
   | { readonly name: "password" }
+  | { readonly name: "oauth-approve" }
   | { readonly name: "device"; readonly userCode: string }
   | { readonly name: "api-key-new" }
   | { readonly name: "api-key"; readonly id: string }
@@ -23,6 +24,9 @@ export function parseAdminRoute(pathname: string, search: string): AdminRoute {
   if (head === undefined) return { name: "unknown" };
   if (parts.length === 1 && head === "login") return { name: "login" };
   if (parts.length === 1 && head === "password") return { name: "password" };
+  if (parts.length === 2 && head === "oauth" && parts[1] === "approve") {
+    return { name: "oauth-approve" };
+  }
   if (parts.length === 1 && head === "records") return { name: "records" };
   if (parts.length === 1 && head === "skill") return { name: "skill" };
   if (parts.length === 1 && head === "device") {
@@ -55,6 +59,8 @@ export function hrefFor(route: AdminRoute): string {
       return "/admin/login";
     case "password":
       return "/admin/password";
+    case "oauth-approve":
+      return "/admin/oauth/approve";
     case "device": {
       if (route.userCode === "") return "/admin/device";
       const query = new URLSearchParams({ user_code: route.userCode });
@@ -88,6 +94,14 @@ function decodeSegment(value: string | undefined): string | null {
   } catch {
     return null;
   }
+}
+
+export function oauthReturnPath(search: string): string | null {
+  const query = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
+  const next = query.get("next");
+  if (next === null || !next.startsWith("/oauth/authorize?")) return null;
+  if (next.includes("\\") || next.includes("://") || next.startsWith("//")) return null;
+  return next;
 }
 
 function readUserCode(search: string): string {

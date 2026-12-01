@@ -2,15 +2,18 @@ import { createHash } from "node:crypto";
 
 import { expect, it } from "vitest";
 
-import { boot, mcpToolNames, ORIGIN } from "./support.js";
+import { boot, mcpToolNames, ORIGIN, owner } from "./support.js";
 
 const headers = {
   "content-type": "application/json",
   accept: "application/json, text/event-stream",
 };
 
+let authCookie = "";
+
 it("serves the oneself skill through the MCP skills extension", async () => {
   const server = await boot();
+  authCookie = await owner(server);
   const init = await rpc(server, "initialize", {
     protocolVersion: "2025-03-26",
     capabilities: {},
@@ -91,7 +94,7 @@ it("serves the oneself skill through the MCP skills extension", async () => {
   });
   expect(directory.code).toBe(-32601);
 
-  const names = await mcpToolNames(server);
+  const names = await mcpToolNames(server, { cookie: authCookie });
   expect(names).toContain("list_skills");
   expect(names).toContain("get_skill");
 });
@@ -142,7 +145,7 @@ async function post(
   }
   const response = await server.request("/mcp", {
     method: "POST",
-    headers,
+    headers: { ...headers, cookie: authCookie },
     body: JSON.stringify(payload),
   });
   const body = (await response.json()) as {

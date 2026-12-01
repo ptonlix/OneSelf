@@ -81,8 +81,26 @@ export function discoveryDocument(origin: string): Record<string, unknown> {
 export function oauthMetadata(origin: string): Record<string, unknown> {
   return {
     issuer: origin,
-    device_authorization_endpoint: `${origin}/oauth/device/auth`,
+    authorization_endpoint: `${origin}/oauth/authorize`,
     token_endpoint: `${origin}/oauth/token`,
-    grant_types_supported: ["urn:ietf:params:oauth:grant-type:device_code", "refresh_token"],
+    registration_endpoint: `${origin}/oauth/register`,
+    device_authorization_endpoint: `${origin}/oauth/device/auth`,
+    grant_types_supported: [
+      "authorization_code",
+      "urn:ietf:params:oauth:grant-type:device_code",
+      "refresh_token",
+    ],
+    response_types_supported: ["code"],
+    code_challenge_methods_supported: ["S256"],
+    token_endpoint_auth_methods_supported: ["none"],
+    client_id_metadata_document_supported: true,
+  };
+}
+
+export function protectedResourceMetadata(origin: string): Record<string, unknown> {
+  return {
+    resource: `${origin}/mcp`,
+    authorization_servers: [origin],
+    bearer_methods_supported: ["header"],
   };
 }

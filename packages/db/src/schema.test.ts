@@ -13,6 +13,7 @@ import {
   facts,
   files,
   links,
+  oauth_clients,
   oauth_grants,
   owners,
   page_versions,
@@ -411,6 +412,23 @@ const schemaMd = {
     indexes: [],
     unique: [],
   },
+  oauth_clients: {
+    columns: [
+      text("client_id", true, true),
+      { name: "redirect_uris", sqlType: "jsonb", notNull: true, primaryKey: false },
+      text("token_endpoint_auth_method", true),
+      { name: "payload", sqlType: "jsonb", notNull: true, primaryKey: false },
+      timestamptz("created_at", true),
+    ],
+    checks: [
+      "oauth_clients_redirect_uris_array",
+      "oauth_clients_token_endpoint_auth_method",
+      "oauth_clients_payload_object",
+    ],
+    foreignKeys: [],
+    indexes: [],
+    unique: [],
+  },
 } satisfies Record<string, TableSpec>;
 
 const tables = {
@@ -431,6 +449,7 @@ const tables = {
   api_keys,
   api_key_requests,
   oauth_grants,
+  oauth_clients,
 } satisfies Record<keyof typeof schemaMd, PgTable>;
 
 const migrationsDirectory = fileURLToPath(new URL("../migrations/", import.meta.url));
@@ -519,6 +538,7 @@ it("appends one initial migration whose columns match schema.md", () => {
     "0003_drop_unused_search_index.sql",
     "0004_oauth_grant_identity.sql",
     "0005_oauth_grant_deleted_at.sql",
+    "0006_oauth_clients.sql",
   ]);
 
   const journal = JSON.parse(
@@ -532,10 +552,15 @@ it("appends one initial migration whose columns match schema.md", () => {
     "0003_drop_unused_search_index",
     "0004_oauth_grant_identity",
     "0005_oauth_grant_deleted_at",
+    "0006_oauth_clients",
   ]);
 
   const sqlText = readFileSync(join(migrationsDirectory, "0000_initial.sql"), "utf8");
   const created = migrationTables(sqlText);
+  const clientsSql = readFileSync(join(migrationsDirectory, "0006_oauth_clients.sql"), "utf8");
+  for (const [name, columns] of migrationTables(clientsSql)) {
+    created.set(name, columns);
+  }
   expect([...created.keys()].sort()).toEqual(Object.keys(schemaMd).sort());
   const reuse = readFileSync(join(migrationsDirectory, "0001_oauth_refresh_reuse.sql"), "utf8");
   const altered = created.get("oauth_grants");

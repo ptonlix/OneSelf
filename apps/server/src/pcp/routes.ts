@@ -12,7 +12,12 @@ import {
 } from "../app/json.ts";
 import { parseOperation } from "../app/schemas.ts";
 import type { Actor, Runtime } from "../app/runtime.ts";
-import { discoveryDocument, oauthMetadata, uploads } from "./discovery.ts";
+import {
+  discoveryDocument,
+  oauthMetadata,
+  protectedResourceMetadata,
+  uploads,
+} from "./discovery.ts";
 import { openApiDocument } from "./openapi.ts";
 
 export function mountPcp(app: Hono, runtime: Runtime): void {
@@ -20,7 +25,15 @@ export function mountPcp(app: Hono, runtime: Runtime): void {
   app.get("/.well-known/agent-skills/index.json", () =>
     sendJson(runtime.agentSkillsIndex(), 200, noStoreHeaders()),
   );
-  app.get("/.well-known/oauth-authorization-server", () => sendJson(oauthMetadata(runtime.origin)));
+  app.get("/.well-known/oauth-authorization-server", () =>
+    sendJson(oauthMetadata(runtime.origin), 200, noStoreHeaders()),
+  );
+  app.get("/.well-known/oauth-protected-resource", () =>
+    sendJson(protectedResourceMetadata(runtime.origin), 200, noStoreHeaders()),
+  );
+  app.get("/.well-known/oauth-protected-resource/mcp", () =>
+    sendJson(protectedResourceMetadata(runtime.origin), 200, noStoreHeaders()),
+  );
   app.get("/openapi.json", () => sendJson(openApiDocument(runtime.origin)));
 
   app.get("/pcp/v1/public/sources", (c) =>
