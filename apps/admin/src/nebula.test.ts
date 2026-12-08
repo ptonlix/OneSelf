@@ -45,6 +45,7 @@ function home(extra: Partial<Parameters<typeof NebulaHome>[0]> = {}) {
     error: null,
     selection: null,
     onSelect: () => undefined,
+    onSkySelect: () => undefined,
     onSkyDown: () => undefined,
     onSkyMove: () => undefined,
     onSkyUp: () => undefined,
@@ -71,6 +72,14 @@ function home(extra: Partial<Parameters<typeof NebulaHome>[0]> = {}) {
     reducedMotion: false,
     zoom: 0.2,
     onZoom: () => undefined,
+    findQuery: "",
+    findOpen: false,
+    findActive: 0,
+    onFindQuery: () => undefined,
+    onFindOpen: () => undefined,
+    onFindActive: () => undefined,
+    onFindChoose: () => undefined,
+    onFindEscape: () => undefined,
     ...extra,
   });
 }
@@ -116,6 +125,31 @@ function pressLabel(node: ReactNode, label: string): void {
   if (props["aria-label"] === label) props.onClick?.();
   const children = Array.isArray(props.children) ? props.children : [props.children];
   for (const child of children) pressLabel(child as ReactNode, label);
+}
+
+function findSearchInput(
+  node: ReactNode,
+):
+  | ((event: {
+      key: string;
+      nativeEvent: { isComposing: boolean; keyCode: number };
+      currentTarget: { parentElement: unknown };
+      preventDefault: () => void;
+    }) => void)
+  | undefined {
+  if (!isValidElement(node)) return;
+  const props = node.props as {
+    role?: string;
+    children?: ReactNode;
+    onKeyDown?: ReturnType<typeof findSearchInput>;
+  };
+  if (props.role === "combobox") return props.onKeyDown;
+  const children = Array.isArray(props.children) ? props.children : [props.children];
+  for (const child of children) {
+    const found = findSearchInput(child as ReactNode);
+    if (found !== undefined) return found;
+  }
+  return undefined;
 }
 
 describe("nebula home", () => {
@@ -246,10 +280,13 @@ describe("nebula home", () => {
 
   it("opens a centered preview and shows the page body without frontmatter", () => {
     const onSelect = vi.fn();
-    press(home({ onSelect }), "现居上海");
-    expect(onSelect).toHaveBeenCalledWith({ kind: "page", key: "health/now" });
+    const onSkySelect = vi.fn();
+    press(home({ onSkySelect }), "现居上海");
+    expect(onSkySelect).toHaveBeenCalledWith({ kind: "page", key: "health/now" });
+    onSkySelect.mockClear();
     const selected = home({
       onSelect,
+      onSkySelect,
       selection: { kind: "page", key: "health/now" },
       pageMarkdown: "---\ntitle: 现居上海\n---\n2018 年到 2024 年，做研发。\n\n- 网关项目\n",
     });
@@ -261,8 +298,10 @@ describe("nebula home", () => {
     expect(markup).toContain("网关项目");
     expect(markup).not.toContain("title: 现居上海");
     expect(markup).not.toContain("<textarea");
+    pressLabel(selected, "关闭");
     clickOverlay(selected, true);
-    expect(onSelect).toHaveBeenCalledWith(null);
+    expect(onSelect.mock.calls).toEqual([[null], [null]]);
+    expect(onSkySelect).not.toHaveBeenCalled();
     onSelect.mockClear();
     clickOverlay(selected, false);
     expect(onSelect).not.toHaveBeenCalled();
@@ -608,8 +647,69 @@ describe("nebula home", () => {
   });
 
   it("says the sky is incomplete when truncated or WebGL is missing", () => {
-    expect(html(home({ graph: { ...graph, truncated: true } }))).toContain("星图没画全");
+    const truncated = html(
+      home({ graph: { ...graph, truncated: true }, findOpen: true, findQuery: "上海" }),
+    );
+    expect(truncated).toMatch(/aria-describedby="nebula-find-scope".*星图没画全.*role="listbox"/);
     expect(html(home({ webgl: false }))).toContain("无法显示星图");
+  });
+
+  it("keeps search outside the tab order while a drawer is open", () => {
+    expect(openingTag(html(home()), "nebula-find")).not.toContain("inert");
+    const opened = home({ selection: { kind: "source", id: "health" } });
+    expect(openingTag(html(opened), "nebula-find")).toContain('inert=""');
+  });
+
+  it("lets the input method handle its keys before searching", () => {
+    const onFindChoose = vi.fn();
+    const onFindActive = vi.fn();
+    const onFindEscape = vi.fn();
+    const keyDown = findSearchInput(
+      home({ findQuery: "上海", findOpen: true, onFindChoose, onFindActive, onFindEscape }),
+    );
+    if (keyDown === undefined) throw new Error("缺少查找框的键盘监听");
+    const preventDefault = vi.fn();
+    const currentTarget = { parentElement: null };
+    for (const key of ["Enter", "ArrowDown", "ArrowUp", "Escape"]) {
+      keyDown({
+        key,
+        nativeEvent: { isComposing: true, keyCode: 0 },
+        currentTarget,
+        preventDefault,
+      });
+    }
+    const enter = { key: "Enter", currentTarget, preventDefault };
+    keyDown({ ...enter, nativeEvent: { isComposing: false, keyCode: 229 } });
+    expect(onFindChoose).not.toHaveBeenCalled();
+    expect(onFindActive).not.toHaveBeenCalled();
+    expect(onFindEscape).not.toHaveBeenCalled();
+    expect(preventDefault).not.toHaveBeenCalled();
+    keyDown({ ...enter, nativeEvent: { isComposing: false, keyCode: 13 } });
+    expect(onFindChoose).toHaveBeenCalledWith({
+      kind: "page",
+      key: "health/now",
+      title: "现居上海",
+    });
+  });
+
+  it("scrolls the results list when keyboard focus moves below its visible area", () => {
+    const onFindActive = vi.fn();
+    const keyDown = findSearchInput(home({ findQuery: "health", findOpen: true, onFindActive }));
+    if (keyDown === undefined) throw new Error("缺少查找框的键盘监听");
+    const list = {
+      scrollTop: 0,
+      getBoundingClientRect: () => ({ top: 0, bottom: 80 }),
+      querySelector: vi.fn(() => ({ getBoundingClientRect: () => ({ top: 60, bottom: 110 }) })),
+    };
+    keyDown({
+      key: "ArrowDown",
+      nativeEvent: { isComposing: false, keyCode: 40 },
+      currentTarget: { parentElement: { querySelector: () => list } },
+      preventDefault: vi.fn(),
+    });
+    expect(onFindActive).toHaveBeenCalledWith(1);
+    expect(list.querySelector).toHaveBeenCalledWith("#nebula-find-1");
+    expect(list.scrollTop).toBe(30);
   });
 
   it("does not mark reduced motion as auto-turning", () => {

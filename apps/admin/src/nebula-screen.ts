@@ -27,6 +27,7 @@ import {
   ZOOM_FAR,
   ZOOM_NEAR,
   ZOOM_START,
+  type FindHit,
   type Gesture,
   type NebulaAttention,
 } from "./nebula-model";
@@ -78,6 +79,9 @@ export function NebulaScreen(props: {
   const hoveredRef = useRef<string | null>(null);
   const selectionRef = useRef(selection);
   const [hovered, setHovered] = useState<string | null>(null);
+  const [findQuery, setFindQuery] = useState("");
+  const [findOpen, setFindOpen] = useState(false);
+  const [findActive, setFindActive] = useState(0);
   focused.current = selection !== null;
   selectionRef.current = selection;
 
@@ -262,9 +266,9 @@ export function NebulaScreen(props: {
     loading,
     error,
     selection,
-    onSelect: (next) => {
-      if (dragged.current) return;
-      setSelection(next);
+    onSelect: setSelection,
+    onSkySelect: (next) => {
+      if (!dragged.current) setSelection(next);
     },
     onSkyDown: (x, y, target, input) => {
       const mode = skyDragMode(input);
@@ -389,6 +393,24 @@ export function NebulaScreen(props: {
     showConnect,
     webgl,
     reducedMotion: reduced,
+    findQuery,
+    findOpen,
+    findActive,
+    onFindQuery: setFindQuery,
+    onFindOpen: setFindOpen,
+    onFindActive: setFindActive,
+    onFindChoose: (hit: FindHit) => {
+      setFindQuery("");
+      setFindOpen(false);
+      setFindActive(0);
+      setSelection(
+        hit.kind === "page" ? { kind: "page", key: hit.key } : { kind: "source", id: hit.id },
+      );
+    },
+    onFindEscape: () => {
+      if (findOpen) setFindOpen(false);
+      else setFindQuery("");
+    },
   });
 }
 
@@ -417,7 +439,7 @@ function isControl(target: EventTarget | null): boolean {
   return (
     closest.call(
       target,
-      "input, .nebula-modal, .nebula-dock, .nebula-zoom, .nebula-help, .nebula-mark, .nebula-menu, .nebula-skill",
+      "input, .nebula-modal, .nebula-dock, .nebula-zoom, .nebula-help, .nebula-mark, .nebula-menu, .nebula-skill, .nebula-find",
     ) !== null
   );
 }

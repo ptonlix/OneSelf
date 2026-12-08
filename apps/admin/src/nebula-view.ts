@@ -5,6 +5,7 @@ import { connectCommand } from "./continuity";
 import { capturePointer, pointerOutside } from "./dom";
 import type { PageFile } from "./http";
 import { Icon, type IconName } from "./icons";
+import { findInGraph, type FindHit } from "./nebula-model";
 import { proseBlocks, type ProseAlign, type ProseBlock, type ProseInline } from "./nebula-prose";
 import { h } from "./parts";
 import type { AdminGraph, GraphPage } from "./types";
@@ -59,6 +60,7 @@ export function NebulaHome(props: {
   readonly error: string | null;
   readonly selection: NebulaSelection;
   readonly onSelect: (selection: NebulaSelection) => void;
+  readonly onSkySelect: (selection: NebulaSelection) => void;
   readonly onSkyDown: (
     x: number,
     y: number,
@@ -97,6 +99,14 @@ export function NebulaHome(props: {
   readonly reducedMotion: boolean;
   readonly zoom: number;
   readonly onZoom: (slider: number) => void;
+  readonly findQuery: string;
+  readonly findOpen: boolean;
+  readonly findActive: number;
+  readonly onFindQuery: (value: string) => void;
+  readonly onFindOpen: (open: boolean) => void;
+  readonly onFindActive: (index: number) => void;
+  readonly onFindChoose: (hit: FindHit) => void;
+  readonly onFindEscape: () => void;
 }): ReactElement {
   const graph = props.graph;
   return h(
@@ -193,7 +203,7 @@ export function NebulaHome(props: {
               className: "cloud-label",
               "data-source": source.id,
               onClick: () => {
-                props.onSelect({ kind: "source", id: source.id });
+                props.onSkySelect({ kind: "source", id: source.id });
               },
             },
             source.id,
@@ -210,7 +220,7 @@ export function NebulaHome(props: {
                 : "pname",
               "data-key": pageKey(page),
               onClick: () => {
-                props.onSelect({ kind: "page", key: pageKey(page) });
+                props.onSkySelect({ kind: "page", key: pageKey(page) });
               },
             },
             page.title,
@@ -228,12 +238,12 @@ export function NebulaHome(props: {
           h("code", null, connectCommand(props.connectOrigin)),
         )
       : null,
-    graph?.truncated === true ? h("p", { className: "nebula-note" }, "星图没画全") : null,
     !props.webgl && graph !== null
       ? h("p", { className: "nebula-note" }, "无法显示星图，下面是页名。")
       : null,
     props.loading ? h("p", { className: "nebula-note" }, "正在读取…") : null,
     props.error !== null ? h("p", { className: "nebula-note", role: "alert" }, props.error) : null,
+    findField(props),
     props.webgl ? skyHelp() : null,
     props.webgl
       ? h(
@@ -943,7 +953,145 @@ const SKY_HELP: readonly (readonly [string, string])[] = [
 ];
 
 const DOUBLE_CLICK_IGNORE =
-  ".nebula-labels, input, .nebula-modal, .nebula-dock, .nebula-zoom, .nebula-help, .nebula-mark, .nebula-menu, .nebula-skill";
+  ".nebula-labels, input, .nebula-modal, .nebula-dock, .nebula-zoom, .nebula-help, .nebula-mark, .nebula-menu, .nebula-skill, .nebula-find";
+
+type FindBox = { getBoundingClientRect(): { top: number; bottom: number } };
+type FindList = FindBox & { scrollTop: number; querySelector(selector: string): FindBox | null };
+type FindField = { querySelector(selector: string): FindList | null };
+
+function findField(props: {
+  readonly graph: AdminGraph | null;
+  readonly error: string | null;
+  readonly selection: NebulaSelection;
+  readonly findQuery: string;
+  readonly findOpen: boolean;
+  readonly findActive: number;
+  readonly onFindQuery: (value: string) => void;
+  readonly onFindOpen: (open: boolean) => void;
+  readonly onFindActive: (index: number) => void;
+  readonly onFindChoose: (hit: FindHit) => void;
+  readonly onFindEscape: () => void;
+}): ReactElement {
+  const disabled = props.graph === null || props.error !== null;
+  const hits = props.graph === null ? [] : findInGraph(props.graph, props.findQuery);
+  const show = props.findOpen && props.findQuery.trim() !== "";
+  const active = hits.length === 0 ? 0 : Math.min(props.findActive, hits.length - 1);
+  const truncated = props.graph?.truncated === true;
+  return h(
+    "div",
+    { className: "nebula-find", inert: props.selection !== null },
+    h("input", {
+      type: "search",
+      value: props.findQuery,
+      disabled,
+      placeholder: "查找页或目录",
+      "aria-label": "查找页或目录",
+      "aria-describedby": truncated ? "nebula-find-scope" : undefined,
+      role: "combobox",
+      "aria-expanded": show,
+      "aria-controls": "nebula-find-list",
+      "aria-activedescendant": show && hits[active] !== undefined ? findHitId(active) : undefined,
+      onChange: (event: { currentTarget: EventTarget | null }) => {
+        props.onFindQuery(readInputValue(event.currentTarget));
+        props.onFindOpen(true);
+        props.onFindActive(0);
+      },
+      onFocus: () => {
+        props.onFindOpen(true);
+      },
+      onKeyDown: (event: {
+        key: string;
+        nativeEvent: { isComposing: boolean; keyCode: number };
+        currentTarget: { parentElement: FindField | null };
+        preventDefault: () => void;
+      }) => {
+        // Safari 确认候选时可能已结束组字，但仍以 229 标记输入法按键。
+        if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+        if (event.key === "Escape") {
+          event.preventDefault();
+          props.onFindEscape();
+          return;
+        }
+        if (!show) return;
+        if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+          if (hits.length === 0) return;
+          event.preventDefault();
+          const step = event.key === "ArrowDown" ? 1 : -1;
+          const next = (active + step + hits.length) % hits.length;
+          props.onFindActive(next);
+          scrollFindResult(event.currentTarget.parentElement, next);
+        } else if (event.key === "Enter") {
+          const hit = hits[active];
+          if (hit === undefined) return;
+          event.preventDefault();
+          props.onFindChoose(hit);
+        }
+      },
+    }),
+    truncated
+      ? h(
+          "p",
+          { id: "nebula-find-scope", className: "nebula-find-scope" },
+          "星图没画全。查找只覆盖已经画出的页和目录。",
+        )
+      : null,
+    show
+      ? h(
+          "ul",
+          { id: "nebula-find-list", role: "listbox" },
+          hits.length === 0
+            ? h("li", { className: "find-empty" }, "没有匹配的页")
+            : hits.map((hit, index) =>
+                h(
+                  "li",
+                  { key: findHitKey(hit), role: "presentation" },
+                  h(
+                    "button",
+                    {
+                      type: "button",
+                      id: findHitId(index),
+                      role: "option",
+                      tabIndex: -1,
+                      "aria-selected": index === active,
+                      className: index === active ? "active" : undefined,
+                      onMouseEnter: () => {
+                        props.onFindActive(index);
+                      },
+                      onClick: () => {
+                        props.onFindChoose(hit);
+                      },
+                    },
+                    hit.kind === "page"
+                      ? [
+                          h("span", { key: "title" }, hit.title),
+                          h("span", { key: "path", className: "mono" }, hit.key),
+                        ]
+                      : h("span", null, hit.id),
+                  ),
+                ),
+              ),
+        )
+      : null,
+  );
+}
+
+function scrollFindResult(field: FindField | null, index: number): void {
+  const list = field?.querySelector("#nebula-find-list");
+  const row = list?.querySelector(`#${findHitId(index)}`);
+  if (!list || !row) return;
+  const viewport = list.getBoundingClientRect();
+  const bounds = row.getBoundingClientRect();
+  list.scrollTop +=
+    Math.min(0, bounds.top - viewport.top) + Math.max(0, bounds.bottom - viewport.bottom);
+}
+
+function findHitKey(hit: FindHit): string {
+  return hit.kind === "page" ? `page:${hit.key}` : `source:${hit.id}`;
+}
+
+function findHitId(index: number): string {
+  return `nebula-find-${String(index)}`;
+}
 
 /** A title sits under its star, so a label miss must not be treated as empty sky. */
 export function homeOnEmptyDoubleClick(input: {

@@ -10,6 +10,7 @@ import {
   gestureSelects,
   ghostOffset,
   homePull,
+  findInGraph,
   inspectDistance,
   labelSize,
   keptLabels,
@@ -301,6 +302,41 @@ describe("nebula geometry", () => {
       y: target.y + shift.y,
       z: target.z + shift.z,
     });
+  });
+
+  it("finds a drawn page before a directory and ignores ghosts", () => {
+    const graph = {
+      sources: [{ id: "notes" }, { id: "work" }],
+      pages: [
+        { source: "notes", slug: "later", title: "上海笔记" },
+        { source: "notes", slug: "shanghai", title: "上海" },
+        { source: "work", slug: "notes", title: "笔记目录" },
+      ],
+    };
+    expect(findInGraph(graph, "   ")).toEqual([]);
+    expect(findInGraph(graph, "Notes/Shanghai")).toEqual([
+      { kind: "page", key: "notes/shanghai", title: "上海" },
+    ]);
+    expect(findInGraph(graph, "上海")).toEqual([
+      { kind: "page", key: "notes/shanghai", title: "上海" },
+      { kind: "page", key: "notes/later", title: "上海笔记" },
+    ]);
+    expect(findInGraph(graph, "notes")).toEqual([
+      { kind: "page", key: "notes/later", title: "上海笔记" },
+      { kind: "page", key: "notes/shanghai", title: "上海" },
+      { kind: "page", key: "work/notes", title: "笔记目录" },
+      { kind: "source", id: "notes" },
+    ]);
+    const many = {
+      sources: [],
+      pages: Array.from({ length: 9 }, (_, index) => ({
+        source: "notes",
+        slug: `p${String(index)}`,
+        title: "同一标题",
+      })),
+    };
+    expect(findInGraph(many, "同一标题")).toHaveLength(8);
+    expect(findInGraph(graph, "missing")).toEqual([]);
   });
 
   it("brightens only the filaments that touch the selected page", () => {
