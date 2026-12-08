@@ -420,6 +420,57 @@ export function strandOpacity(input: {
   return input.selected === null ? STRAND_IDLE : STRAND_DIM;
 }
 
+const FIND_LIMIT = 8;
+
+export type FindHit =
+  | { readonly kind: "page"; readonly key: string; readonly title: string }
+  | { readonly kind: "source"; readonly id: string };
+
+type FindGraph = {
+  readonly sources: readonly { readonly id: string }[];
+  readonly pages: readonly {
+    readonly source: string;
+    readonly slug: string;
+    readonly title: string;
+  }[];
+};
+
+/** Rank pages already on the graph, then directories. Ghosts are not searchable. */
+export function findInGraph(graph: FindGraph, raw: string): readonly FindHit[] {
+  const query = raw.trim().toLowerCase();
+  if (query.length === 0) return [];
+  const pages = graph.pages.map((page) => ({
+    hit: {
+      kind: "page" as const,
+      key: `${page.source}/${page.slug}`,
+      title: page.title,
+    },
+    rank: pageRank(page, query),
+  }));
+  const sources = graph.sources.map((source) => ({
+    hit: { kind: "source" as const, id: source.id },
+    rank: source.id.toLowerCase() === query ? 4 : source.id.toLowerCase().includes(query) ? 5 : -1,
+  }));
+  return [...pages, ...sources]
+    .filter((item) => item.rank >= 0)
+    .sort((left, right) => left.rank - right.rank)
+    .slice(0, FIND_LIMIT)
+    .map((item) => item.hit);
+}
+
+function pageRank(
+  page: { readonly source: string; readonly slug: string; readonly title: string },
+  query: string,
+): number {
+  const path = `${page.source}/${page.slug}`.toLowerCase();
+  const title = page.title.toLowerCase();
+  if (path === query) return 0;
+  if (title === query) return 1;
+  if (title.includes(query)) return 2;
+  if (path.includes(query)) return 3;
+  return -1;
+}
+
 function apart(left: Vec3, right: Vec3): number {
   return Math.hypot(left.x - right.x, left.y - right.y, left.z - right.z);
 }

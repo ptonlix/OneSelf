@@ -1361,6 +1361,78 @@ h3 {
   background: rgb(5 7 15 / 0.62);
   box-shadow: 0 0 0 1px rgb(255 255 255 / 0.06);
 }
+.nebula-find {
+  position: absolute;
+  z-index: 5;
+  left: 22px;
+  top: 22px;
+  width: min(320px, calc(100% - 44px));
+}
+.nebula-find input {
+  width: 100%;
+  height: 40px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  background: rgb(7 8 20 / 0.72);
+  color: #eef0fb;
+  font: 500 14px/1 var(--sans);
+}
+.nebula-find input::placeholder {
+  color: var(--fg-2);
+}
+.nebula-find input:focus-visible {
+  outline: 2px solid var(--teal-2);
+  outline-offset: 3px;
+}
+.nebula-find-scope {
+  margin: 8px 0 0;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: rgb(7 8 20 / 0.92);
+  color: var(--fg-2);
+  font: 500 13px/1.4 var(--sans);
+}
+.nebula-find ul {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: min(320px, calc(100vh - 120px));
+  margin: 8px 0 0;
+  padding: 6px;
+  overflow: auto;
+  list-style: none;
+  border-radius: 16px;
+  background: rgb(7 8 20 / 0.92);
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.06);
+}
+.nebula-find button {
+  display: flex;
+  width: 100%;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: #eef0fb;
+  text-align: left;
+  cursor: pointer;
+}
+.nebula-find button.active,
+.nebula-find button:hover {
+  background: rgb(255 255 255 / 0.08);
+}
+.nebula-find .mono {
+  color: var(--fg-2);
+  font: 12px/1.3 var(--mono);
+}
+.nebula-find .find-empty {
+  padding: 8px 10px;
+  color: var(--fg-2);
+  font: 500 13px/1.4 var(--sans);
+}
 .nebula-help {
   position: absolute;
   z-index: 4;
